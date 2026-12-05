@@ -637,6 +637,9 @@ func (r *Reconciler) handlePause(ctx context.Context, workload *v1alpha1.Managed
 	} else if meta.IsStatusConditionTrue(workload.Status.Conditions, conditionPauseIncomplete) {
 		r.setCondition(workload, conditionPauseIncomplete, metav1.ConditionFalse, reasonPodsStopped, "")
 	}
+	if stillRunning == "" {
+		r.recordRecent(workload, ReasonPaused, notePaused)
+	}
 	if err := r.transition(ctx, workload, v1alpha1.PhasePaused, "Paused"); err != nil {
 		return nil, err
 	}
@@ -644,7 +647,7 @@ func (r *Reconciler) handlePause(ctx context.Context, workload *v1alpha1.Managed
 	if stillRunning != "" {
 		r.emitEvent(workload, false, "Warning", ReasonPauseIncomplete, actionPause, "%s", stillRunning)
 	} else {
-		r.emitEvent(workload, false, "Normal", ReasonPaused, actionPause, "paused")
+		r.emitEvent(workload, false, "Normal", ReasonPaused, actionPause, notePaused)
 	}
 	return &ctrl.Result{RequeueAfter: r.pausedRecheck(workload)}, nil
 }
@@ -832,6 +835,7 @@ func (r *Reconciler) handleResume(ctx context.Context, workload *v1alpha1.Manage
 				"workload", workload.Name, "namespace", workload.Namespace, "error", err.Error())
 		}
 		judged := r.judgePause(ctx, workload, why)
+		r.recordWake(workload, why)
 		if err := r.transition(ctx, workload, v1alpha1.PhaseResuming, "ResumeRequested"); err != nil {
 			return nil, err
 		}
@@ -908,6 +912,9 @@ func (r *Reconciler) handleResume(ctx context.Context, workload *v1alpha1.Manage
 		r.clearCondition(workload, conditionResumeIncomplete, ReasonAllReplicasReady)
 	}
 	r.restartPodMetricsGrace(workload)
+	if !short {
+		r.recordResumed(workload, noteResumed)
+	}
 	if err := r.transition(ctx, workload, v1alpha1.PhaseRunning, "Resumed"); err != nil {
 		return nil, err
 	}
@@ -916,7 +923,7 @@ func (r *Reconciler) handleResume(ctx context.Context, workload *v1alpha1.Manage
 	if short {
 		r.emitEvent(workload, false, "Warning", ReasonResumeIncomplete, actionResume, "%s", shortfall)
 	} else {
-		r.emitEvent(workload, false, "Normal", ReasonResumed, actionResume, "resumed")
+		r.emitEvent(workload, false, "Normal", ReasonResumed, actionResume, noteResumed)
 	}
 	slowWake()
 	return &ctrl.Result{}, nil
@@ -1047,6 +1054,7 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, workload *v1alpha1.Man
 	if err != nil && !r.abandonHandBack(ctx, workload, err) {
 		return 0, err
 	}
+	handedBack := r.handBack(workload, released, replicas, "no longer managed")
 	// Written with the drain, so the reconciles while it lasts don't hand
 	// the target back again: scaling up one someone has since scaled to
 	// zero, putting KEDA's value back, and waking its dependencies.
@@ -1076,9 +1084,7 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, workload *v1alpha1.Man
 			recordPhase(workload)
 			metrics.LifecycleTransitions.WithLabelValues(string(old), string(workload.Status.Phase)).Inc()
 		}
-		if released {
-			r.announceHandBack(workload, replicas, "no longer managed")
-		}
+		handedBack()
 		return wait, nil
 	}
 
@@ -1086,9 +1092,7 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, workload *v1alpha1.Man
 	if err := r.Update(ctx, workload); err != nil {
 		return 0, fmt.Errorf("removing finalizer: %w", err)
 	}
-	if released {
-		r.announceHandBack(workload, replicas, "no longer managed")
-	}
+	handedBack()
 	r.uids.take(client.ObjectKeyFromObject(workload))
 	r.forgetWorkload(workload.UID)
 	metrics.DeleteWorkload(workload.Namespace, workload.Name)
@@ -1208,16 +1212,6 @@ func (r *Reconciler) releaseTarget(ctx context.Context, workload *v1alpha1.Manag
 	return paused, replicas, nil
 }
 
-// announceHandBack says what handing a paused target back did, and why. A
-// target that was at zero before its pause, or is gone, isn't scaled up.
-func (r *Reconciler) announceHandBack(workload *v1alpha1.ManagedWorkload, replicas int32, why string) {
-	if replicas == 0 {
-		r.emitEvent(workload, false, "Normal", ReasonResumed, actionResume, "released at zero replicas: %s", why)
-		return
-	}
-	r.emitEvent(workload, false, "Normal", ReasonResumed, actionResume, "restored to %d replicas: %s", replicas, why)
-}
-
 // reconcileDuplicate leaves a target another ManagedWorkload manages to
 // that one, which the DuplicateTarget condition reports. One that held the
 // target until the other took it over hands back what it had paused, and
@@ -1236,12 +1230,11 @@ func (r *Reconciler) reconcileDuplicate(ctx context.Context, workload *v1alpha1.
 		return ctrl.Result{}, err
 	}
 	r.clearCondition(workload, conditionWakeOnRequest, conditionDuplicateTarget)
+	handedBack := r.handBack(workload, released, replicas, c.Message)
 	if err := r.transition(ctx, workload, v1alpha1.PhaseRunning, conditionDuplicateTarget); err != nil {
 		return ctrl.Result{}, err
 	}
-	if released {
-		r.announceHandBack(workload, replicas, c.Message)
-	}
+	handedBack()
 	return ctrl.Result{RequeueAfter: duplicateRecheckInterval}, nil
 }
 
@@ -1263,6 +1256,8 @@ func (r *Reconciler) reconcileIgnored(ctx context.Context, workload *v1alpha1.Ma
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	handedBack := r.handBack(workload, released, replicas, fmt.Sprintf("%s has the %s label", ref.Name,
+		v1alpha1.LabelIgnore))
 	switch {
 	case workload.Status.Phase != v1alpha1.PhaseRunning || released:
 		r.endWouldBePauseNow(workload)
@@ -1274,9 +1269,7 @@ func (r *Reconciler) reconcileIgnored(ctx context.Context, workload *v1alpha1.Ma
 			return ctrl.Result{}, fmt.Errorf("updating target condition: %w", err)
 		}
 	}
-	if released {
-		r.announceHandBack(workload, replicas, fmt.Sprintf("%s has the %s label", ref.Name, v1alpha1.LabelIgnore))
-	}
+	handedBack()
 	return ctrl.Result{RequeueAfter: targetRecheckInterval}, nil
 }
 

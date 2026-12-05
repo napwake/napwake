@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `kubectl napwake status` and its `--html` page list the last day's pauses and wakes on any cluster, not just the last hour's (P104). The API server keeps events an hour unless it's set otherwise, and GKE, EKS and most managed clusters don't let you set it. So after a quiet night, status said "No pauses or wakes in this period". Now each ManagedWorkload keeps its own pauses and wakes of the last 24 hours, at most 50, in `status.recent`, each with what caused it. Status reads that first, and events only for the rest, such as requests the doorman couldn't serve, and what an operator before 0.2.3 did. Nothing is listed twice. Without access to events, status still lists the records, and says what that leaves out
+
 ## [0.2.2] - 2026-11-26
 
 0.2.2 warns when a workload's own operator undoes its pauses, and waits longer before each new one. It also fixes what testing 0.2.1 found.

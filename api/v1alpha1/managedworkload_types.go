@@ -475,6 +475,35 @@ type ManagedWorkloadStatus struct {
 	// LastTransitionTime is when the workload last changed phases.
 	// +optional
 	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
+
+	// Recent is the workload's pauses and wakes over the last 24 hours,
+	// oldest first, at most 50, which kubectl napwake status lists: the
+	// API server keeps the events that announce them for an hour, unless
+	// it's set to keep more. Each is written in the status update that
+	// makes it, before its event is sent, so from the oldest on, it holds
+	// every one.
+	// +listType=atomic
+	// +optional
+	Recent []PauseOrWake `json:"recent,omitempty"`
+}
+
+// PauseOrWake is a pause or wake of the workload, as the event Napwake
+// sends for it says: Paused, once its pods have stopped; what woke it, as
+// the wake begins, such as WokenByRequest, ScaledUp for a scale-up from
+// outside Napwake, or PauseCancelled for a pause turned back; or Resumed,
+// once it runs, for a wake whose cause isn't recorded, such as a hand-back.
+type PauseOrWake struct {
+	// At is when it happened, to the microsecond, as an event's time is,
+	// so it's put in order among the events kubectl napwake status reads:
+	// the doorman's for the request that woke it comes within a second.
+	At metav1.MicroTime `json:"at"`
+
+	// Reason is its event's reason, which says what happened and what
+	// caused it.
+	Reason string `json:"reason"`
+
+	// Message is its event's message, without the workload's name.
+	Message string `json:"message"`
 }
 
 // DoormanRoute maps one Service port to the doorman port that stands in for
