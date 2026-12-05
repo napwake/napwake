@@ -769,8 +769,8 @@ Not shown, as each is set up on purpose or normal:
 | `would pause …` | The same, in dry-run |
 | `pauses now, early: the forecast expects quiet until Fri 20:00 UTC` | The forecast [brought the pause forward](/concepts/forecasting/#pausing-early) |
 | `expected`, for `expects` | That time has passed, as for a dry-run would-be pause, which stays `Idle` until activity |
-| `pauses at 14:20 UTC (after GitOps conflict)` | A GitOps tool undid its last pause, so Napwake waits an hour. See [GitOps tools](/guides/gitops/#what-napwake-does) |
-| `pauses at 15:00 UTC (after its pause was undone)` | Something else undid its last pause at once, so Napwake waits 1 hour, doubling with each pause undone in a row, to at most 24. See [A pause undone at once](/guides/managed-workload/#a-pause-undone-at-once) |
+| `pauses at 14:20 UTC (after GitOps conflict)` | A GitOps tool undid a pause, so Napwake waits an hour from the latest scale-up that wasn't its own. See [GitOps tools](/guides/gitops/#what-napwake-does) |
+| `pauses at 15:00 UTC (after its pause was undone)` | Something else undid a pause at once, so Napwake waits 1 hour from the latest scale-up that wasn't its own, doubling with each pause undone in a row, to at most 24. See [A pause undone at once](/guides/managed-workload/#a-pause-undone-at-once) |
 | `pauses soon` | Still running up to 7 minutes past the time shown, as status is written every few minutes |
 | `overdue to pause` | After that. Something the table can't see holds it |
 | `held awake while preview-7/worker uses it` | Not yet. Its dependents hold it, until they pause |
