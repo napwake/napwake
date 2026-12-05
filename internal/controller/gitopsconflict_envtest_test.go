@@ -23,11 +23,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/napwake/napwake/api/v1alpha1"
+	"github.com/napwake/napwake/internal/gitops"
 )
 
 // syncFromGit has Argo CD set the Deployment's replicas back from Git, after
@@ -102,6 +105,86 @@ func TestGitOpsConflictResolved_AfterAScaleUpNotFromGit(t *testing.T) {
 			require.Nil(t, meta.FindStatusCondition(w.Status.Conditions, conditionGitOpsConflict), "cleared")
 			tc.warned(t, "Normal", ReasonGitOpsConflictResolved, tt.want)
 			assert.Equal(t, []string{"Normal api: " + tt.want}, tc.notes(t, ReasonGitOpsConflictResolved))
+		})
+	}
+}
+
+// conflictMessage is GitOpsConflict's message while it's True, or "".
+func conflictMessage(w *v1alpha1.ManagedWorkload) string {
+	if c := meta.FindStatusCondition(w.Status.Conditions, conditionGitOpsConflict); c != nil &&
+		c.Status == metav1.ConditionTrue {
+		return c.Message
+	}
+	return ""
+}
+
+// kubectlScale sets the replicas through the scale subresource, as kubectl
+// scale does. It names no field manager, so the API server takes kubectl's
+// from its user agent.
+func (tc *undoneCase) kubectlScale(t *testing.T, replicas int32) {
+	t.Helper()
+	d := (&faultEnv{ctx: tc.ctx, admin: tc.admin}).deployment(t, tc.key)
+	scale := &autoscalingv1.Scale{}
+	require.NoError(t, tc.admin.SubResource("scale").Get(tc.ctx, d, scale))
+	scale.Spec.Replicas = replicas
+	require.NoError(t, tc.admin.SubResource("scale").Update(tc.ctx, d, client.WithSubResourceBody(scale),
+		client.FieldOwner("kubectl")))
+}
+
+// P97: Argo CD undoes a pause, so GitOpsConflict stands until a pause holds
+// an hour. Napwake's next pause, or kubectl scale, then sets the replicas
+// through the scale subresource, which takes them from Argo CD. A scale to
+// zero records no writer in its place. One between two counts above zero,
+// as kubectl scale makes on a running workload, records kubectl. Either
+// way, while the conflict stands, the GitOps check finds nothing setting
+// the replicas from Git, and kubectl napwake status took that for Argo CD
+// leaving them, and stopped listing the conflict. This pins that state on
+// an API server, with the operator's own pause.
+// TestStatus_GitOpsConflictStandsWhoeverSetsTheReplicas, in the plugin,
+// builds it by hand, and lists the conflict as the condition records it.
+func TestGitOpsConflict_StandsOnceTheReplicasAreTakenFromTheTool(t *testing.T) {
+	env := startUndoneEnv(t)
+	for i, tt := range []struct {
+		name   string
+		take   func(t *testing.T, tc *undoneCase, undone *v1alpha1.ManagedWorkload) *v1alpha1.ManagedWorkload
+		phase  v1alpha1.WorkloadPhase
+		writer string
+	}{
+		{name: "Napwake's next pause", phase: v1alpha1.PhasePaused,
+			take: func(t *testing.T, tc *undoneCase, undone *v1alpha1.ManagedWorkload) *v1alpha1.ManagedWorkload {
+				tc.pausesAt(t, undone.Status.LastScaledUp.At.Add(time.Hour))
+				return tc.pause(t)
+			}},
+		{name: "kubectl scale", phase: v1alpha1.PhaseRunning, writer: "kubectl",
+			take: func(t *testing.T, tc *undoneCase, _ *v1alpha1.ManagedWorkload) *v1alpha1.ManagedWorkload {
+				tc.kubectlScale(t, 2)
+				return tc.reconcile(t)
+			}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tc := env.create(t, fmt.Sprintf("gitops-taken-%d", i), false)
+			requirePauserOnItsClock(t, tc.r, tc.key.Namespace)
+			target := &faultEnv{ctx: tc.ctx, admin: tc.admin}
+
+			tc.pause(t)
+			tc.syncFromGit(t, 30*time.Second)
+			undone := tc.awake(t)
+			raised := conflictMessage(undone)
+			require.NotEmpty(t, raised, "GitOpsConflict, with conditions %v", conditionTypes(undone))
+			writer, ok := gitops.ReplicasWriter(target.deployment(t, tc.key).ManagedFields)
+			require.True(t, ok, "Argo CD's write is recorded")
+			require.Equal(t, gitops.ArgoCD, writer.Tool)
+
+			w := tt.take(t, tc, undone)
+
+			require.Equal(t, tt.phase, w.Status.Phase)
+			assert.Equal(t, raised, conflictMessage(w), "the conflict stands, as Argo CD's undo raised it")
+			d := target.deployment(t, tc.key)
+			writer, _ = gitops.ReplicasWriter(d.ManagedFields)
+			assert.Equal(t, tt.writer, writer.Manager, "who the API server records: %+v", d.ManagedFields)
+			got := gitops.NewChecker(tc.admin).Replicas(tc.ctx, d)
+			assert.False(t, got.Writer.FromGit(), "no field manager names a GitOps tool: %+v", d.ManagedFields)
+			assert.Equal(t, gitops.Leaves, got.Undo, "which the check alone takes for a tool leaving the replicas")
 		})
 	}
 }

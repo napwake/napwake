@@ -1101,17 +1101,27 @@ func later(a, b time.Time) time.Time {
 	return b
 }
 
-// reviewGitOpsConflict checks a GitOpsConflict against what's true now:
-// once the tool is told to leave the replicas, it's no longer a problem,
-// though the operator only clears it when a pause holds, which a workload
-// in dry-run never makes. Once Napwake's wait to pause again is over,
-// the condition's "pauses it again from" is past, so it's told as past.
+// reviewGitOpsConflict checks a GitOpsConflict against what's true now.
+// The condition is the record: while it's True, the conflict is listed,
+// whoever sets the replicas now, and the fields only add detail. Once the
+// tool that sets them from Git is told to leave them, it's no longer a
+// problem, though the operator only clears it when a pause holds, which a
+// workload in dry-run never makes. Once Napwake's wait to pause again is
+// over, the condition's "pauses it again from" is past, so it's told as
+// past.
+//
+// Napwake's next pause, or kubectl scale, takes the replicas from the tool
+// through the scale subresource, which records no writer, or one that
+// isn't a tool's, and kubectl apply records its own. Then nothing in the
+// fields names the tool, or says whether it's told to leave them, until it
+// sets them again or a pause holds, so the conflict is listed as the
+// condition says it, which names the tool.
 //
 // A scale-up since the tool's, by anything else, such as kubectl scale,
 // leaves lastScaledUp naming no tool, and Napwake waits from it instead.
-// Then the conflict names the tool that sets the replicas from Git now,
-// without the time of its undo, which isn't recorded any more, and is told
-// as past at once, since the condition's wait was timed from that undo.
+// Once the tool sets the replicas from Git again, the conflict names it,
+// without the time of its undo, which isn't recorded any more, and says at
+// once what the check found. NEXT says when Napwake pauses again.
 func reviewGitOpsConflict(ctx context.Context, c client.Client, checker *gitops.Checker,
 	w *v1alpha1.ManagedWorkload, problems []problem, now time.Time) []problem {
 	i := slices.IndexFunc(problems, func(p problem) bool { return p.Type == "GitOpsConflict" })
@@ -1124,6 +1134,9 @@ func reviewGitOpsConflict(ctx context.Context, c client.Client, checker *gitops.
 		return problems
 	}
 	r := checker.Replicas(ctx, target)
+	if !r.Writer.FromGit() {
+		return problems
+	}
 	if r.Undo == gitops.Leaves {
 		return slices.Delete(problems, i, i+1)
 	}
