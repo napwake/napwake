@@ -113,7 +113,7 @@ func TestReportAndStatusPage_Words(t *testing.T) {
 
 	status := renderStatusPage(t, statusCluster()...)
 	pageHas(t, status, "over the last 24h, up to the day each ManagedWorkload keeps a record of. Before Napwake "+
-		"0.2.3, as far back as the cluster keeps events: an hour, unless its API server keeps more.")
+		"0.2.3, only as far back as the cluster keeps events, an hour unless its API server keeps more.")
 
 	for name, page := range map[string]string{"scan": reportHTML, "status": statusPageHTML} {
 		pageHas(t, page, `paused: "Paused by Napwake. It wakes when someone needs it."`, name,
