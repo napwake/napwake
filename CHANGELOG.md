@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A forecast acting below its threshold no longer says "it acts from 75%" beside a lower number. It says it started acting at its threshold and keeps acting down to 5 points below it (P102).
+- A forecast acting below its threshold still said "it acts from 75%" beside a lower accuracy, such as 71%, in `status` (P102). A forecast keeps acting until it drops 5 points below its threshold. Now it says it started acting at 75%, and keeps acting down to 70%.
 
 ## [0.2.2] - 2026-11-26
 
