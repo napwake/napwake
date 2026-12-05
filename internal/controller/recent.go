@@ -85,11 +85,12 @@ func (r *Reconciler) recordWake(workload *v1alpha1.ManagedWorkload, why *phaseEv
 	}
 }
 
-// recordResumed records the end of a wake, as Resumed, unless what woke it
-// was recorded as it began: kubectl napwake status lists a Resumed only for
-// a wake with no cause before it. A cause recorded before the pause the wake
-// ends began woke an earlier one.
-func (r *Reconciler) recordResumed(workload *v1alpha1.ManagedWorkload) {
+// recordResumed records the end of a wake, or a hand-back, as Resumed, with
+// what its event will say, unless what woke it was recorded as it began:
+// kubectl napwake status lists a Resumed only for a wake with no cause
+// before it. A cause recorded before the pause it ends began woke an
+// earlier one.
+func (r *Reconciler) recordResumed(workload *v1alpha1.ManagedWorkload, note string) {
 	if n := len(workload.Status.Recent); n > 0 {
 		newest := workload.Status.Recent[n-1]
 		pause := workload.Status.Pause
@@ -98,14 +99,15 @@ func (r *Reconciler) recordResumed(workload *v1alpha1.ManagedWorkload) {
 			return
 		}
 	}
-	r.recordRecent(workload, ReasonResumed, noteResumed)
+	r.recordRecent(workload, ReasonResumed, note)
 }
 
 // handBack records in status.recent what handing a paused target back did,
 // and why, for the status update that follows to write, and returns what
 // announces it once that's written. A target that was at zero before its
 // pause, or is gone, isn't scaled up. Without a pause handed back, it does
-// nothing.
+// nothing. It reads the pause handed back, so it comes before the pause
+// record is cleared.
 func (r *Reconciler) handBack(workload *v1alpha1.ManagedWorkload, released bool, replicas int32,
 	why string) func() {
 	if !released {
@@ -115,6 +117,6 @@ func (r *Reconciler) handBack(workload *v1alpha1.ManagedWorkload, released bool,
 	if replicas == 0 {
 		note = "released at zero replicas: " + why
 	}
-	r.recordRecent(workload, ReasonResumed, note)
+	r.recordResumed(workload, note)
 	return func() { r.emitEvent(workload, false, "Normal", ReasonResumed, actionResume, "%s", note) }
 }

@@ -913,7 +913,7 @@ func (r *Reconciler) handleResume(ctx context.Context, workload *v1alpha1.Manage
 	}
 	r.restartPodMetricsGrace(workload)
 	if !short {
-		r.recordResumed(workload)
+		r.recordResumed(workload, noteResumed)
 	}
 	if err := r.transition(ctx, workload, v1alpha1.PhaseRunning, "Resumed"); err != nil {
 		return nil, err
@@ -1054,11 +1054,11 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, workload *v1alpha1.Man
 	if err != nil && !r.abandonHandBack(ctx, workload, err) {
 		return 0, err
 	}
+	handedBack := r.handBack(workload, released, replicas, "no longer managed")
 	// Written with the drain, so the reconciles while it lasts don't hand
 	// the target back again: scaling up one someone has since scaled to
 	// zero, putting KEDA's value back, and waking its dependencies.
 	workload.Status.Pause = nil
-	handedBack := r.handBack(workload, released, replicas, "no longer managed")
 	// Answered while the ManagedWorkload is still there for whoever asked
 	// to read.
 	if err := r.refuseWakeRequest(ctx, workload, "Normal", reasonBeingDeleted, "its ManagedWorkload is being "+

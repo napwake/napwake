@@ -284,6 +284,27 @@ func TestRecent_TheOperatorRecordsEachPauseAndWake(t *testing.T) {
 		}
 	})
 
+	// A hand-back while a wake by a request is under way ends that wake,
+	// whose cause is recorded: kubectl napwake status lists it once, as it
+	// does from events, where the hand-back's Resumed follows its cause.
+	t.Run("a hand-back as a wake by a request is under way", func(t *testing.T) {
+		tc := env.create(t, "mid-wake")
+		tc.pause(t)
+		tc.now = tc.now.Add(10 * time.Minute)
+		tc.annotate(t, map[string]string{v1alpha1.AnnotationLastRequest: tc.now.UTC().Format(time.RFC3339)})
+		tc.reconcileUntil(t, v1alpha1.PhaseResuming)
+		d := (&faultEnv{ctx: tc.ctx, admin: tc.admin}).deployment(t, tc.key)
+		d.Labels = map[string]string{v1alpha1.LabelIgnore: v1alpha1.True}
+		require.NoError(t, tc.admin.Update(tc.ctx, d))
+
+		handedBack := tc.reconcileUntil(t, v1alpha1.PhaseRunning)
+
+		assert.Equal(t, []string{"Paused: paused", "WokenByRequest: a request is waiting, waking"},
+			reasonsAndMessages(handedBack))
+		env.sent.shows(t, tc.key.Namespace, "ManagedWorkload", "api", ReasonResumed,
+			"api: restored to 1 replicas: api has the napwake.dev/ignore label")
+	})
+
 	// A pause and a wake of yesterday morning, and of last night, then a
 	// pause this morning: yesterday morning's are more than a day old, and
 	// go, as it's recorded.
