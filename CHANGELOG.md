@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A forecast acting below its threshold still said "it acts from 75%" beside a lower accuracy, such as 71%, in `status` (P102). A forecast keeps acting until it drops 5 points below its threshold. Now it says it started acting at 75%, and keeps acting down to 70%.
+
 ## [0.2.2] - 2026-11-26
 
 0.2.2 warns when a workload's own operator undoes its pauses, and waits longer before each new one. It also fixes what testing 0.2.1 found.

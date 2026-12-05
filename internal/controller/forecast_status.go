@@ -37,8 +37,16 @@ func forecastOutlook(workload *v1alpha1.ManagedWorkload, o forecast.Outlook) (re
 		if p := workload.Status.Prediction; p != nil && p.History != nil && p.History.Reason == HistoryLearned {
 			fmt.Fprintf(&b, ", on %s of CPU history and what it has seen since", historySpan(p.History.Hours))
 		}
-		fmt.Fprintf(&b, ": its forecasts of the last day were %d%% right, and it acts from %d%%, "+
-			"so it holds off pauses before hours it expects to be busy", o.Confidence, o.Threshold)
+		if o.Confidence < o.Threshold {
+			// Earned at the threshold, a phase is lost only below StopsBelow,
+			// so "it acts from" would contradict the number before it.
+			fmt.Fprintf(&b, ": its forecasts of the last day were %d%% right. It started acting at %d%%, "+
+				"and keeps acting down to %d%%", o.Confidence, o.Threshold, o.StopsBelow)
+		} else {
+			fmt.Fprintf(&b, ": its forecasts of the last day were %d%% right, and it acts from %d%%",
+				o.Confidence, o.Threshold)
+		}
+		b.WriteString(", so it holds off pauses before hours it expects to be busy")
 		if autoResumes(workload) {
 			b.WriteString(" and wakes the workload 15 minutes ahead of them")
 		} else {
