@@ -58,8 +58,11 @@ type Outlook struct {
 	// seen.
 	HoursOfWeekSeen int
 	// Confidence is its daily confidence, and Threshold what it acts at.
+	// Once acting, it keeps acting down to StopsBelow, the threshold less the
+	// demotion margin, and stops below it.
 	Confidence int
 	Threshold  int
+	StopsBelow int
 	// StartsActing is when it's expected to start acting if the coming days
 	// repeat the last week it saw; zero while it's acting, or when it isn't
 	// expected to within ProjectionHorizon.
@@ -77,6 +80,7 @@ func (e *Engine) Outlook() Outlook {
 		HoursOfWeekSeen: e.recentSeen.count(),
 		Confidence:      e.DailyConfidence(),
 		Threshold:       e.settings.Threshold,
+		StopsBelow:      e.settings.Threshold - demotionMargin,
 	}
 	if o.Acting {
 		return o

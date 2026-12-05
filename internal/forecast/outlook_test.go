@@ -31,6 +31,7 @@ func TestOutlook_NewEngineWaitsForTheDay(t *testing.T) {
 	assert.Zero(t, o.HoursOfDaySeen)
 	assert.True(t, o.StartsActing.IsZero(), "nothing seen, nothing to project")
 	assert.Equal(t, 75, o.Threshold)
+	assert.Equal(t, 70, o.StopsBelow, "once acting, it stops only below the threshold less the margin")
 }
 
 // A few days into a steady pattern, the projection says when the engine
