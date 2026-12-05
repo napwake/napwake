@@ -109,6 +109,9 @@ func TestGitOpsConflictResolved_AfterAScaleUpNotFromGit(t *testing.T) {
 	}
 }
 
+// argoFix is the end of GitOpsConflict's message for Argo CD.
+const argoFix = "To stop it, have Argo CD ignore replicas, as for an HPA: https://docs.napwake.dev/guides/gitops/#argo-cd"
+
 // conflictMessage is GitOpsConflict's message while it's True, or "".
 func conflictMessage(w *v1alpha1.ManagedWorkload) string {
 	if c := meta.FindStatusCondition(w.Status.Conditions, conditionGitOpsConflict); c != nil &&
@@ -116,6 +119,11 @@ func conflictMessage(w *v1alpha1.ManagedWorkload) string {
 		return c.Message
 	}
 	return ""
+}
+
+// atMinute is a time of day as the operator's messages give it.
+func atMinute(t time.Time) string {
+	return t.UTC().Format("15:04 UTC")
 }
 
 // kubectlScale sets the replicas through the scale subresource, as kubectl
@@ -187,4 +195,44 @@ func TestGitOpsConflict_StandsOnceTheReplicasAreTakenFromTheTool(t *testing.T) {
 			assert.Equal(t, gitops.Leaves, got.Undo, "which the check alone takes for a tool leaving the replicas")
 		})
 	}
+}
+
+// P98: Argo CD undoes a pause, so GitOpsConflict says Napwake pauses it
+// again an hour later, and it does. Before that pause holds, something else
+// wakes the workload through the scale subresource, as kubectl scale does.
+// Napwake then waits an hour from that wake, the latest scale-up, but the
+// condition kept the hour after Argo CD's undo, a time already past, in
+// kubectl describe. It moves with the wake, to when Napwake does pause
+// again. The tool is named from the record of its undo. Once a second such
+// wake leaves none, it's said plainly, never as an empty name.
+func TestGitOpsConflict_PausesAgainFromTheLatestWake(t *testing.T) {
+	env := startUndoneEnv(t)
+	tc := env.create(t, "gitops-later-wake", false)
+	requirePauserOnItsClock(t, tc.r, tc.key.Namespace)
+
+	tc.pause(t)
+	tc.syncFromGit(t, 30*time.Second)
+	w := tc.awake(t)
+	again := w.Status.LastScaledUp.At.Add(time.Hour)
+	plain := "Argo CD set the replicas from Git, undoing the pause; Napwake pauses it again from " + atMinute(again) +
+		". " + argoFix
+	require.Equal(t, plain, conflictMessage(w), "the Git undo's message, word for word")
+	tc.warned(t, "Warning", ReasonGitOpsConflict, plain)
+	tc.pausesAt(t, again)
+
+	for _, want := range []string{
+		"Argo CD set the replicas from Git, undoing an earlier pause; Napwake pauses it again from %s. " + argoFix,
+		"A GitOps tool set the replicas from Git, undoing an earlier pause; Napwake pauses it again from %s. " +
+			"To stop it, have it leave the replicas to Napwake: https://docs.napwake.dev/guides/gitops/",
+	} {
+		tc.pause(t)
+		tc.scaleBack(t, 10*time.Minute)
+		w = tc.awake(t)
+		require.Equal(t, "unknown", w.Status.LastScaledUp.By)
+		require.Empty(t, w.Status.LastScaledUp.GitOps, "lastScaledUp is a scale-up Git didn't make")
+		again = w.Status.LastScaledUp.At.Add(time.Hour)
+		assert.Equal(t, fmt.Sprintf(want, atMinute(again)), conflictMessage(w))
+		tc.pausesAt(t, again)
+	}
+	assert.Equal(t, []string{"Warning api: " + plain}, tc.notes(t, ReasonGitOpsConflict), "warned once, at the undo")
 }

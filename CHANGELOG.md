@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `kubectl napwake status` stopped listing a `GitOpsConflict` once Napwake paused again, or `kubectl scale` set the replicas, while the condition stood until the GitOps tool set them again, and now lists it for as long as the condition is True (P97).
+- After a GitOps tool undid a pause, a later wake by something else, such as `kubectl scale`, left the `GitOpsConflict` condition's "pauses it again from" at the old time, and now moves it to an hour after that wake, when Napwake does pause again (P98).
 
 ## [0.2.2] - 2026-11-26
 

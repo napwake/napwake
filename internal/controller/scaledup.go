@@ -121,6 +121,9 @@ func (r *Reconciler) wakeOnScaleUp(ctx context.Context, workload *v1alpha1.Manag
 		undone = pauseUndoneMessage(by, owner, pausedAt, now.Time, now.Add(gitops.UndoneRetryAfter(scaledUp.Undone)))
 		r.setCondition(workload, conditionPauseUndone, metav1.ConditionTrue, "ReplicasSetBack", undone)
 	}
+	if !writer.FromGit() {
+		r.retimeGitOpsConflict(workload, workload.Status.LastScaledUp, now.Time)
+	}
 	workload.Status.LastScaledUp = scaledUp
 
 	r.wakeDependencies(ctx, workload)
@@ -140,6 +143,30 @@ func (r *Reconciler) wakeOnScaleUp(ctx context.Context, workload *v1alpha1.Manag
 		r.emitEvent(workload, false, "Warning", ReasonPauseUndone, actionCheckReplicas, "%s", undone)
 	}
 	return nil
+}
+
+// retimeGitOpsConflict moves a standing GitOps conflict's "pauses it again
+// from" to an hour after at, a scale-up that isn't the tool's, such as a
+// wake by kubectl scale, since Napwake waits from the latest scale-up. The
+// tool is named from before, the record of its undo while that's the
+// scale-up before this one. A second such wake leaves no record of it, and
+// its name is only in the message, which isn't parsed, so the message then
+// says a GitOps tool.
+func (r *Reconciler) retimeGitOpsConflict(workload *v1alpha1.ManagedWorkload, before *v1alpha1.ScaledUp, at time.Time) {
+	if !meta.IsStatusConditionTrue(workload.Status.Conditions, conditionGitOpsConflict) {
+		return
+	}
+	var tool gitops.Tool
+	if before != nil {
+		tool = gitops.Tool(before.GitOps)
+	}
+	undid := fmt.Sprintf("%s set the replicas from Git, undoing an earlier pause", tool)
+	if tool == "" {
+		undid = "A GitOps tool set the replicas from Git, undoing an earlier pause"
+	}
+	r.setCondition(workload, conditionGitOpsConflict, metav1.ConditionTrue, "PauseUndone",
+		fmt.Sprintf("%s; Napwake pauses it again from %s. To stop it, %s", undid,
+			at.Add(gitOpsRetryAfter).UTC().Format("15:04 UTC"), gitOpsFix(tool)))
 }
 
 // undoneAtOnce says a scale-up that isn't a GitOps tool's undid the pause
