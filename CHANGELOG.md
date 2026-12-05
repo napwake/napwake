@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `kubectl napwake status` stopped listing a `GitOpsConflict` once Napwake paused again, or `kubectl scale` set the replicas, while the condition stood until the GitOps tool set them again, and now lists it for as long as the condition is True (P97).
+- After a GitOps tool undid a pause, a later wake by something else, such as `kubectl scale`, left the `GitOpsConflict` condition's "pauses it again from" at the old time, and now moves it to an hour after that wake, when Napwake does pause again (P98).
+- After something set a workload's replicas back at once, undoing a pause, a later wake that didn't count, such as `kubectl scale`, left the `PauseUndone` condition's "can pause it again from" at the old time, and now moves it to when Napwake's wait, restarted by that wake, ends (P106).
+
 ## [0.2.2] - 2026-11-26
 
 0.2.2 warns when a workload's own operator undoes its pauses, and waits longer before each new one. It also fixes what testing 0.2.1 found.
