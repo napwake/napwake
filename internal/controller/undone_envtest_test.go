@@ -313,6 +313,49 @@ func TestPauseUndone_ByTheOwnerIsHeldOffDoubling(t *testing.T) {
 	})
 }
 
+// P106: the owner sets the replicas back 3 seconds after a pause, so
+// PauseUndone says Napwake can pause it again an hour later, and it does.
+// Before that pause holds, kubectl scale wakes it through the scale
+// subresource, which doesn't count, so the pause undone stays counted, and
+// Napwake waits its hour again from that wake, the latest scale-up. The
+// condition kept the old time, already past, in kubectl describe. It moves
+// with the wake, and keeps who set the replicas back, from the record of
+// that scale-up, and the owner. How soon isn't recorded any more. After a
+// second such wake, nothing records who either, so it says something did.
+func TestPauseUndone_PausesAgainFromTheLatestWake(t *testing.T) {
+	env := startUndoneEnv(t)
+	tc := env.create(t, "undone-later-wake", true)
+	requirePauserOnItsClock(t, tc.r, tc.key.Namespace)
+	const stop = "To stop this, opt the workload out, or have its owner leave the replicas alone: " + scaledUpGuide
+
+	tc.pause(t)
+	tc.setBack(t, 3*time.Second)
+	w := tc.awake(t)
+	first := standIn + " set the replicas back 3 seconds after the pause, undoing it. Mattermost/chat controls the " +
+		"workload. Napwake can pause it again from 11:00 UTC. " + stop
+	require.Equal(t, first, undoneMessage(w), "the undo's message, word for word")
+	tc.warned(t, "Warning", "PauseUndone", first)
+	tc.pausesAt(t, w.Status.LastScaledUp.At.Add(time.Hour))
+
+	for _, want := range []string{
+		standIn + " set the replicas back after an earlier pause, undoing it. Mattermost/chat controls the workload. " +
+			"Napwake can pause it again from %s. " + stop,
+		"Something set the replicas back after an earlier pause, undoing it. Mattermost/chat controls the workload. " +
+			"Napwake can pause it again from %s. " + stop,
+	} {
+		tc.pause(t)
+		tc.scaleBack(t, 10*time.Minute)
+		w = tc.awake(t)
+		require.Equal(t, "unknown", w.Status.LastScaledUp.By)
+		require.Equal(t, int32(1), w.Status.LastScaledUp.Undone, "a scale through the subresource doesn't count")
+		until, held := pauseHold(w, tc.now)
+		require.True(t, held)
+		assert.Equal(t, fmt.Sprintf(want, until.UTC().Format("15:04 UTC")), undoneMessage(w))
+		tc.pausesAt(t, until)
+	}
+	assert.Equal(t, []string{"Warning api: " + first}, tc.notes(t, "PauseUndone"), "warned once, at the undo")
+}
+
 // What isn't a pause undone at once: a scale through the scale subresource,
 // as kubectl scale, an HPA and KEDA make, which records no writer, and a
 // writer that comes more than 5 minutes after the pause, on a target with

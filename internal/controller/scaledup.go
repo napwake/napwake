@@ -124,6 +124,10 @@ func (r *Reconciler) wakeOnScaleUp(ctx context.Context, workload *v1alpha1.Manag
 	if !writer.FromGit() {
 		r.retimeGitOpsConflict(workload, workload.Status.LastScaledUp, now.Time)
 	}
+	if undone == "" {
+		r.retimePauseUndone(workload, workload.Status.LastScaledUp, owner,
+			now.Add(gitops.UndoneRetryAfter(scaledUp.Undone)))
+	}
 	workload.Status.LastScaledUp = scaledUp
 
 	r.wakeDependencies(ctx, workload)
@@ -202,13 +206,42 @@ func pauseUndoneMessage(by string, owner *metav1.OwnerReference, pausedAt *metav
 	if pausedAt != nil {
 		soon = " " + human.Duration(at.Sub(pausedAt.Time))
 	}
-	controls, setter := "", by
+	return fmt.Sprintf("%s set the replicas back%s after the pause, undoing it.", by, soon) +
+		pauseUndoneRest(by, owner, again)
+}
+
+// pauseUndoneRest is PauseUndone's message after who undid the pause: the
+// target's controller owner, when Napwake pauses it again, and who to have
+// leave the replicas alone, setter when there's no owner.
+func pauseUndoneRest(setter string, owner *metav1.OwnerReference, again time.Time) string {
+	controls := ""
 	if owner != nil {
 		controls, setter = fmt.Sprintf(" %s/%s controls the workload.", owner.Kind, owner.Name), "its owner"
 	}
-	return fmt.Sprintf("%s set the replicas back%s after the pause, undoing it.%s Napwake can pause it again from %s. "+
-		"To stop this, opt the workload out, or have %s leave the replicas alone: %s", by, soon, controls,
-		again.UTC().Format("15:04 UTC"), setter, scaledUpGuide)
+	return fmt.Sprintf("%s Napwake can pause it again from %s. To stop this, opt the workload out, or have %s "+
+		"leave the replicas alone: %s", controls, again.UTC().Format("15:04 UTC"), setter, scaledUpGuide)
+}
+
+// retimePauseUndone moves a standing PauseUndone's "can pause it again
+// from" to again, when Napwake's wait ends now that a scale-up that didn't
+// undo the pause at once, such as a wake by kubectl scale, restarted it.
+// Who set the replicas back is named from before, the scale-up before this
+// one, while that was a write not from Git. With a controller owner, any
+// such write undid a pause at once. Without one, it may have come too late
+// to count, but it did set the replicas back after a pause. How soon after
+// its pause isn't recorded any more, so it's left out, and after a second
+// such wake, so is who.
+func (r *Reconciler) retimePauseUndone(workload *v1alpha1.ManagedWorkload, before *v1alpha1.ScaledUp,
+	owner *metav1.OwnerReference, again time.Time) {
+	if !meta.IsStatusConditionTrue(workload.Status.Conditions, conditionPauseUndone) {
+		return
+	}
+	who, setter := "Something", "whatever set them back"
+	if before != nil && before.By != "unknown" && before.GitOps == "" {
+		who, setter = before.By, before.By
+	}
+	r.setCondition(workload, conditionPauseUndone, metav1.ConditionTrue, "ReplicasSetBack",
+		who+" set the replicas back after an earlier pause, undoing it."+pauseUndoneRest(setter, owner, again))
 }
 
 const gitOpsGuide = "https://docs.napwake.dev/guides/gitops/"
