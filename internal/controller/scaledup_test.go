@@ -185,7 +185,7 @@ func TestIdleClock_WaitsAfterAGitOpsConflict(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantPause, pauser.pauseCalls > 0)
 			if !tt.wantPause {
-				assert.Equal(t, 50*time.Minute, result.RequeueAfter, "until an hour after the conflict")
+				assert.Equal(t, activityCheckInterval, result.RequeueAfter, "checked every minute through the hour")
 				assert.Equal(t, v1alpha1.PhaseIdle, getWorkload(t, r, "api").Status.Phase)
 			}
 		})
@@ -646,7 +646,8 @@ func TestWakeOnScaleUp_UndoneAtOnce(t *testing.T) {
 
 // After pauses in a row undone at once, the idle clock waits an hour from
 // the scale-up, doubling with each, before pausing again. With a GitOps
-// conflict too, the longer wait holds.
+// conflict too, the longer wait holds. It's checked every minute through
+// the wait, and pauses as the wait ends.
 func TestIdleClock_WaitsLongerForEachPauseUndone(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -688,7 +689,18 @@ func TestIdleClock_WaitsLongerForEachPauseUndone(t *testing.T) {
 				return
 			}
 			assert.Zero(t, pauser.pauseCalls)
-			assert.Equal(t, tt.wantWait, toTheMillisecond(result.RequeueAfter), "until its wait ends")
+			assert.Equal(t, min(activityCheckInterval, tt.wantWait), toTheMillisecond(result.RequeueAfter),
+				"checked every minute through its wait")
+			var waited time.Duration
+			r.clock = func() time.Time { return monotonic(fixedTime.Add(waited)) }
+			for pauser.pauseCalls == 0 {
+				waited += result.RequeueAfter + requeueLag
+				require.LessOrEqual(t, waited, tt.wantWait+time.Minute, "not paused")
+				result, err = r.Reconcile(context.Background(), reconcileFor("api"))
+				require.NoError(t, err)
+			}
+			assert.GreaterOrEqual(t, waited, tt.wantWait, "paused before its wait ends")
+			assert.LessOrEqual(t, waited, tt.wantWait+time.Second, "paused as its wait ends")
 		})
 	}
 }

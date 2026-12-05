@@ -17,7 +17,7 @@ import NextSteps from '../../../components/NextSteps.astro';
     { state: 'asleep', title: 'Paused', text: 'At zero replicas.' },
     { state: 'waking', title: 'Resuming', text: 'Its previous replica count is being restored.' },
   ]}
-  between={['No activity for <code>idleAfter</code>, or a pause asked for', 'At once, unless held back', '', 'A request, activity, or <code>autoResume</code>']}
+  between={['No activity for <code>idleAfter</code>, or a pause asked for', 'At once, unless in dry-run', '', 'A request, activity, or <code>autoResume</code>']}
   loop="Running when its pods are Ready, or when Napwake stops waiting for those that aren't"
 />
 
@@ -32,9 +32,9 @@ The operator moves a workload on from its activity, its forecast, and pauses ask
 
 | Transition | When |
 |------------|------|
-| Running → Idle | No activity for `idleAfter`. Or, with [`pauseEarly`](/concepts/forecasting/#pausing-early), for 20 minutes before hours a confident forecast expects quiet. And nothing may [hold it up](/concepts/idle-detection/#the-decision) |
-| Idle → Pausing | At once, unless it's in dry-run, or a GitOps tool undid its last pause within the hour |
-| Idle → Running | Activity resumes while dry-run or a GitOps tool's undoing holds the pause off. Or it's scaled to zero outside Napwake |
+| Running → Idle | No activity for `idleAfter`. Or, with [`pauseEarly`](/concepts/forecasting/#pausing-early), for 20 minutes before hours a confident forecast expects quiet. And nothing may [hold it up](/concepts/idle-detection/#the-decision). That includes the hour after a GitOps tool undid its last pause, and the doubling wait after [pauses undone at once](/guides/managed-workload/#a-pause-undone-at-once) |
+| Idle → Pausing | At once, unless it's in dry-run |
+| Idle → Running | Activity resumes while dry-run holds the pause off. Or it's scaled to zero outside Napwake |
 | Paused → Resuming | A request to its Service, or with [`wake.mode: Ask`](/concepts/wake-on-request/#asking-before-waking) a person's click on **Wake it**. A new `napwake.dev/wake-requested` value. A change to an activity annotation since the pause. A [Prometheus activity query](/guides/prometheus-signals/#while-the-workload-is-paused) showing activity. `autoResume` ahead of forecast demand. Dry-run turned on |
 | Pausing → Resuming → Running | Whatever would wake it once paused comes as it pauses, which [calls the pause off](/guides/pause/#a-request-calls-the-pause-off). A `PauseCancelled` event says what came. It's then scaled back up if its pods had begun to stop |
 | Paused → Running | Something else scales it up ([GitOps tools](/guides/gitops/)), or Napwake [lets go of it](/guides/pause/#when-napwake-lets-go). Also from `Pausing`, once it's at zero (`status.pause.pausedAt`) while its pods stop. It isn't scaled back down |
