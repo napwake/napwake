@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- After a pause was undone, by a GitOps tool or at once by something else such as mattermost-operator, Napwake didn't check the workload again until its wait to pause it ended (P99). Its activity and `MetricsAvailable` went unread meanwhile. As the wait ended, an `Unobserved` event said Napwake "wasn't watching" for most of it, though the operator ran throughout, and the idle clock restarted. So the pause came a full `idleAfter` later than `PauseUndone`, `GitOpsConflict` and `kubectl napwake status` said. Now the workload stays `Running` through the wait, checked every minute, and pauses as the wait ends if it has been idle for `idleAfter`. Used in the wait, it pauses `idleAfter` after its last use.
+
 ## [0.2.2] - 2026-11-26
 
 0.2.2 warns when a workload's own operator undoes its pauses, and waits longer before each new one. It also fixes what testing 0.2.1 found.

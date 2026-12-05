@@ -1055,6 +1055,11 @@ func (r *Reconciler) reconcileIdleClock(ctx context.Context, workload *v1alpha1.
 		return result, nil
 	}
 
+	// The forecast and dependents decide once the wait is over.
+	if next, held := waitingToPauseAgain(workload, now, dryRun); held {
+		return &ctrl.Result{RequeueAfter: next}, nil
+	}
+
 	// A query in its grace after lost series holds a pause not yet decided,
 	// but not the clock, which ran on through the empty answers: it pauses
 	// once the grace ends, unless the series come back with activity.
@@ -1115,9 +1120,6 @@ func (r *Reconciler) reconcileIdleClock(ctx context.Context, workload *v1alpha1.
 
 	if dryRun {
 		return &ctrl.Result{RequeueAfter: activityCheckInterval}, nil
-	}
-	if until, held := pauseHold(workload, now); held {
-		return &ctrl.Result{RequeueAfter: until.Sub(now)}, nil
 	}
 	return r.handlePause(ctx, workload, target, nil)
 }
@@ -1264,6 +1266,21 @@ func (r *Reconciler) forecastVeto(workload *v1alpha1.ManagedWorkload, engine for
 		return false, 0, time.Time{}
 	}
 	return forecast.HoldPause(engine, r.now(), r.Timezone, cpuThresholdFor(workload))
+}
+
+// waitingToPauseAgain reports whether Napwake is waiting to pause the
+// workload again after its last pause was undone, and when to check it
+// next: every minute, as when nothing holds it, and as the wait ends. Its
+// clock runs on meanwhile, so it pauses as the wait ends only if it has
+// been idle for idleAfter by then. A wait slept through would read as a
+// gap in watching, and restart the clock. Dry-run never pauses, so nothing
+// waits.
+func waitingToPauseAgain(workload *v1alpha1.ManagedWorkload, now time.Time, dryRun bool) (time.Duration, bool) {
+	until, held := pauseHold(workload, now)
+	if !held || dryRun {
+		return 0, false
+	}
+	return min(activityCheckInterval, until.Sub(now)), true
 }
 
 // nextCheck is when the clock next needs evaluating: at the next CPU poll,
