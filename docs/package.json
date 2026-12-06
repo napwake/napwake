@@ -15,9 +15,9 @@
   "dependencies": {
     "@astrojs/markdown-satteri": "0.4.10",
     "@astrojs/starlight": "0.43.1",
-    "@expressive-code/core": "0.44.3",
-    "@expressive-code/plugin-line-numbers": "0.44.3",
-    "astro": "7.4.12",
+    "@expressive-code/core": "0.44.4",
+    "@expressive-code/plugin-line-numbers": "0.44.4",
+    "astro": "7.4.13",
     "katex": "0.19.1",
     "mermaid-isomorphic": "3.1.0",
     "playwright": "1.65.1",
