@@ -7,17 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] - Unreleased
+
+0.2.3 keeps a day of each workload's pauses and wakes, so `kubectl napwake status` shows them on any cluster. It also fixes what testing 0.2.2 found.
+
+- `kubectl napwake status` and its web page list the last 24 hours' pauses and wakes on GKE, EKS and any other cluster. Before, most managed clusters showed only the last hour.
+- After a GitOps tool or a workload's own operator undoes a pause, Napwake keeps watching the workload through its wait, and pauses it as the wait ends if it's been idle. Before, the pause came a full `idleAfter` late, after a false "wasn't watching" event.
+- `GitOpsConflict` and `PauseUndone` give the right time for the next pause after a later wake, and `status` lists a `GitOpsConflict` for as long as it stands.
+- A forecast acting below its threshold now says so in `status`.
+
+To upgrade, see [Upgrading](https://docs.napwake.dev/operations/upgrading/).
+
 ### Added
 
 - `kubectl napwake status` and its `--html` page list the last day's pauses and wakes on any cluster, not only the last hour's (P104). They read events, which the API server keeps for an hour unless it's set otherwise, and GKE, EKS and most managed clusters don't let you set it. So the morning after a night of pauses, status could say "No pauses or wakes in this period." Now each ManagedWorkload records its own pauses and wakes of the last 24 hours, at most 50, in `status.recent`, each with its cause. Status reads that record first, and events only for what it doesn't hold: requests the doorman couldn't serve, and pauses and wakes from before the upgrade. Nothing is listed twice. Without access to events, status now lists the record and says what it leaves out, where before it listed nothing.
 
+### Changed
+
+- The operator and plugin are built with the Kubernetes libraries 0.37.3, a patch release. The operator's image is built on refreshed `distroless/static` and Go 1.26.11 images.
+
 ### Fixed
 
+- After a pause was undone, by a GitOps tool or at once by something else such as mattermost-operator, Napwake didn't check the workload again until its wait before the next pause ended (P99). Its activity and `MetricsAvailable` went unread meanwhile. When the wait ended, an `Unobserved` event said Napwake "wasn't watching" for most of it, though the operator had run throughout, and the idle clock started again. So the pause came a full `idleAfter` later than `PauseUndone`, `GitOpsConflict` and `kubectl napwake status` said. Now the workload stays `Running` through the wait, checked every minute, and pauses as the wait ends if it has been idle for `idleAfter`. Used in the wait, it pauses `idleAfter` after its last use.
 - `kubectl napwake status` stopped listing a `GitOpsConflict` under Needs attention once Napwake paused the workload again, or `kubectl scale` set its replicas, though the condition still stood (P97). The condition stays until the GitOps tool sets the replicas again. Now status lists it for as long as it's `True`.
 - After a GitOps tool undid a pause, a later wake by something else, such as `kubectl scale`, left the `GitOpsConflict` condition saying Napwake "pauses it again from" the old time (P98). Napwake waits an hour from that later wake, so it paused later than the condition said. Now the condition gives that time.
 - After a pause was undone at once, a later wake that doesn't count, such as `kubectl scale`, left the `PauseUndone` condition saying Napwake "can pause it again from" the old time (P106). Napwake's wait starts again from that wake. Now the condition gives when it ends.
 - A forecast acting below its threshold still said "it acts from 75%" beside a lower accuracy, such as 71%, in `status` (P102). A forecast keeps acting until it drops 5 points below its threshold. Now it says it started acting at 75%, and keeps acting down to 70%.
-- After a pause was undone, by a GitOps tool or at once by something else such as mattermost-operator, Napwake didn't check the workload again until its wait before the next pause ended (P99). Its activity and `MetricsAvailable` went unread meanwhile. When the wait ended, an `Unobserved` event said Napwake "wasn't watching" for most of it, though the operator had run throughout, and the idle clock started again. So the pause came a full `idleAfter` later than `PauseUndone`, `GitOpsConflict` and `kubectl napwake status` said. Now the workload stays `Running` through the wait, checked every minute, and pauses as the wait ends if it has been idle for `idleAfter`. Used in the wait, it pauses `idleAfter` after its last use.
 
 ## [0.2.2] - 2026-11-26
 
