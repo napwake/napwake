@@ -439,6 +439,19 @@ func TestNextFor_WhatKeepsItUp(t *testing.T) {
 				undoneAtOnce(w, 1, 10*time.Minute)
 				w.Status.Activity = activity(v1alpha1.ActivitySourceScaledUp, 10*time.Minute, 20*time.Minute)
 			}, want: "pauses at 12:50 UTC (after its pause was undone)"},
+		// Since P99 the operator keeps a workload Running through the wait,
+		// its clock running on, so that clock has run out by the time the
+		// wait ends, with nothing else holding it.
+		{name: "running in the wait after a pause undone at once, its clock run out",
+			mutate: func(w *v1alpha1.ManagedWorkload) {
+				undoneAtOnce(w, 1, 10*time.Minute)
+				w.Status.Activity = activity(v1alpha1.ActivitySourceScaledUp, 10*time.Minute, -5*time.Minute)
+			}, want: "pauses at 12:50 UTC (after its pause was undone)"},
+		{name: "running in the hour after a GitOps conflict, its clock run out",
+			mutate: func(w *v1alpha1.ManagedWorkload) {
+				undoneBy(w, "Argo CD", 10*time.Minute)
+				w.Status.Activity = activity(v1alpha1.ActivitySourceScaledUp, 10*time.Minute, -5*time.Minute)
+			}, want: "pauses at 12:50 UTC (after GitOps conflict)"},
 		{name: "the wait after a pause undone at once is over", mutate: func(w *v1alpha1.ManagedWorkload) {
 			undoneAtOnce(w, 1, 2*time.Hour)
 			w.Status.Phase = v1alpha1.PhaseIdle

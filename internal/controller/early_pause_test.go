@@ -301,7 +301,8 @@ func TestEarlyPause_HeldByAwakeDependents(t *testing.T) {
 }
 
 // After a GitOps tool undid the last pause, an early pause waits out the
-// hour Napwake gives it, as the clock's pause does.
+// hour Napwake gives it, as the clock's pause does: running, and checked
+// every minute.
 func TestEarlyPause_WaitsAfterAGitOpsConflict(t *testing.T) {
 	r, workload, target, pauser := earlyPause(t, 30*time.Minute, quietForecast(), func(w *v1alpha1.ManagedWorkload) {
 		w.Status.LastScaledUp = &v1alpha1.ScaledUp{At: metav1.NewTime(fixedTime.Add(-10 * time.Minute)),
@@ -314,8 +315,8 @@ func TestEarlyPause_WaitsAfterAGitOpsConflict(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Zero(t, pauser.pauseCalls)
-	assert.Equal(t, v1alpha1.PhaseIdle, workload.Status.Phase)
-	assert.Equal(t, 50*time.Minute, result.RequeueAfter, "until an hour after the conflict")
+	assert.Equal(t, v1alpha1.PhaseRunning, workload.Status.Phase)
+	assert.Equal(t, activityCheckInterval, result.RequeueAfter, "checked every minute through the hour")
 }
 
 // In dry-run, an early pause is a would-be pause, measured like any other,
