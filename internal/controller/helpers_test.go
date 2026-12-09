@@ -549,6 +549,25 @@ func TestForecastOutlook(t *testing.T) {
 			wantMessage: "acting: its forecasts of the last day were 82% right, and it acts from 75%, so it holds " +
 				"off pauses before hours it expects to be busy; turn on autoResume to have it wake the workload " +
 				"ahead of them too"},
+		// P102: acting below its threshold, it says so, not "acts from 75%".
+		{name: "acting below its threshold", outlook: forecast.Outlook{Acting: true, Confidence: 71, Threshold: 75,
+			StopsBelow: 70},
+			workload: autoResume, wantReason: v1alpha1.ForecastActing,
+			wantMessage: "acting: its forecasts of the last day were 71% right. It started acting at 75%, and keeps " +
+				"acting down to 70%, so it holds off pauses before hours it expects to be busy and wakes the workload " +
+				"15 minutes ahead of them"},
+		{name: "acting at its floor", outlook: forecast.Outlook{Acting: true, Confidence: 70, Threshold: 75,
+			StopsBelow: 70},
+			wantReason: v1alpha1.ForecastActing,
+			wantMessage: "acting: its forecasts of the last day were 70% right. It started acting at 75%, and keeps " +
+				"acting down to 70%, so it holds off pauses before hours it expects to be busy; turn on autoResume to " +
+				"have it wake the workload ahead of them too"},
+		{name: "acting at its threshold", outlook: forecast.Outlook{Acting: true, Confidence: 75, Threshold: 75,
+			StopsBelow: 70},
+			wantReason: v1alpha1.ForecastActing,
+			wantMessage: "acting: its forecasts of the last day were 75% right, and it acts from 75%, so it holds " +
+				"off pauses before hours it expects to be busy; turn on autoResume to have it wake the workload " +
+				"ahead of them too"},
 		{name: "a new forecast", outlook: forecast.Outlook{Waiting: forecast.WaitingForDay, HoursOfDaySeen: 14,
 			HoursOfWeekSeen: 14},
 			wantReason:  v1alpha1.ForecastObserving,
