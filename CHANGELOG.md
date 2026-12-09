@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `kubectl napwake status` stopped listing a `GitOpsConflict` under Needs attention once Napwake paused the workload again, or `kubectl scale` set its replicas, though the condition still stood (P97). The condition stays until the GitOps tool sets the replicas again. Now status lists it for as long as it's `True`.
+- After a GitOps tool undid a pause, a later wake by something else, such as `kubectl scale`, left the `GitOpsConflict` condition saying Napwake "pauses it again from" the old time (P98). Napwake waits an hour from that later wake, so it paused later than the condition said. Now the condition gives that time.
+- After a pause was undone at once, a later wake that doesn't count, such as `kubectl scale`, left the `PauseUndone` condition saying Napwake "can pause it again from" the old time (P106). Napwake's wait starts again from that wake. Now the condition gives when it ends.
 - A forecast acting below its threshold still said "it acts from 75%" beside a lower accuracy, such as 71%, in `status` (P102). A forecast keeps acting until it drops 5 points below its threshold. Now it says it started acting at 75%, and keeps acting down to 70%.
 
 ## [0.2.2] - 2026-11-26

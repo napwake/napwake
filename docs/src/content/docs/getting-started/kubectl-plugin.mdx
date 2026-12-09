@@ -580,7 +580,7 @@ It works with or without an `idlePolicy`. On a ManagedWorkload Napwake hasn't ta
 | A `dependsOn` cycle runs through it | <Outcome state="awake">The same</Outcome> |
 | Its namespace is protected | <Outcome state="awake">The same</Outcome> |
 | It doesn't exist, is labelled `napwake.dev/ignore`, or another ManagedWorkload manages it | <Outcome state="awake">The same</Outcome> |
-| A GitOps tool undid its last pause | Asking does override the hour Napwake waits |
+| A GitOps tool undid a pause | Asking does override the hour Napwake waits from the latest scale-up that wasn't its own |
 | Not `Paused` within `--timeout`, with no reason from Napwake | `pause` exits 1 with the phase, and the `kubectl describe` command that says why |
 
 Napwake pauses it by the same rules as an idle pause, so it refuses in the same cases.
