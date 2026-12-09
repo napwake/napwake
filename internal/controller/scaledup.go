@@ -131,6 +131,8 @@ func (r *Reconciler) wakeOnScaleUp(ctx context.Context, workload *v1alpha1.Manag
 	workload.Status.LastScaledUp = scaledUp
 
 	r.wakeDependencies(ctx, workload)
+	note := fmt.Sprintf("scaled up to %d replicas by %s outside Napwake; counted as activity", replicas, by)
+	r.recordRecent(workload, ReasonScaledUp, note)
 	if err := r.transition(ctx, workload, v1alpha1.PhaseRunning, "ScaledUp"); err != nil {
 		return err
 	}
@@ -138,8 +140,7 @@ func (r *Reconciler) wakeOnScaleUp(ctx context.Context, workload *v1alpha1.Manag
 	log.FromContext(ctx).Info("paused workload scaled up outside Napwake",
 		"workload", workload.Name, "namespace", workload.Namespace, "replicas", replicas, "by", by)
 	metrics.ExternalScaleUps.WithLabelValues(workload.Namespace, workload.Name, scaledUpBy(writer)).Inc()
-	r.emitEvent(workload, false, "Normal", ReasonScaledUp, actionCheckReplicas,
-		"scaled up to %d replicas by %s outside Napwake; counted as activity", replicas, by)
+	r.emitEvent(workload, false, "Normal", ReasonScaledUp, actionCheckReplicas, "%s", note)
 	if conflict != "" {
 		r.emitEvent(workload, false, "Warning", ReasonGitOpsConflict, actionCheckReplicas, "%s", conflict)
 	}

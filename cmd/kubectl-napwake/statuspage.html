@@ -798,7 +798,7 @@ html:not(.js) th { position: static; }
 
   <section class="part" id="recent">
     <h2>Recent pauses and wakes</h2>
-    <p>Each pause, and each wake with what caused it, over the last {{.Since}}, or as far back as the cluster keeps events if that&#39;s less: an hour, unless its API server keeps more.</p>
+    <p>Each pause, and each wake with what caused it, over the last {{.Since}}, up to the day each ManagedWorkload keeps a record of. Before Napwake 0.2.3, only as far back as the cluster keeps events, an hour unless its API server keeps more.</p>
     {{if .Recent}}
     <div class="tools">
       <p class="count">{{len .Recent}} shown, newest first</p>
@@ -818,6 +818,7 @@ html:not(.js) th { position: static; }
       </tr>{{end}}</tbody>
     </table>
     </div>
+    {{with .RecentNote}}<p class="empty">{{.}}</p>{{end}}
     {{else}}
     <div class="none"><p class="empty">{{.NoRecent}}</p></div>
     {{end}}

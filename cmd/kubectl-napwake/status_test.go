@@ -1599,17 +1599,9 @@ func TestStatus_Since(t *testing.T) {
 }
 
 func TestStatus_EventsForbidden(t *testing.T) {
-	funcs := interceptor.Funcs{List: func(ctx context.Context, c client.WithWatch, list client.ObjectList,
-		opts ...client.ListOption) error {
-		if _, ok := list.(*corev1.EventList); ok {
-			return apierrors.NewForbidden(schema.GroupResource{Resource: "events"}, "", nil)
-		}
-		return c.List(ctx, list, opts...)
-	}}
+	out := runStatus(t, newStatusClient(t, eventsForbidden(), statusCluster()...), statusOpts())
 
-	out := runStatus(t, newStatusClient(t, funcs, statusCluster()...), statusOpts())
-
-	assert.Contains(t, out, "Recent pauses and wakes aren't shown: your access doesn't allow reading events.")
+	assert.Contains(t, out, "No pauses or wakes recorded in this period. "+recentWithoutEvents)
 }
 
 // The workloads' month at this month's pace sums those the operator

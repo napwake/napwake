@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `kubectl napwake status` and its `--html` page list the last day's pauses and wakes on any cluster, not only the last hour's (P104). They read events, which the API server keeps for an hour unless it's set otherwise, and GKE, EKS and most managed clusters don't let you set it. So the morning after a night of pauses, status could say "No pauses or wakes in this period." Now each ManagedWorkload records its own pauses and wakes of the last 24 hours, at most 50, in `status.recent`, each with its cause. Status reads that record first, and events only for what it doesn't hold: requests the doorman couldn't serve, and pauses and wakes from before the upgrade. Nothing is listed twice. Without access to events, status now lists the record and says what it leaves out, where before it listed nothing.
+
 ### Fixed
 
 - `kubectl napwake status` stopped listing a `GitOpsConflict` under Needs attention once Napwake paused the workload again, or `kubectl scale` set its replicas, though the condition still stood (P97). The condition stays until the GitOps tool sets the replicas again. Now status lists it for as long as it's `True`.
