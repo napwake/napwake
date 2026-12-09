@@ -68,6 +68,9 @@ type statusPage struct {
 	NoRecent string
 	Since    string
 	Mark     string
+	// RecentNote says what the pauses and wakes listed leave out, if
+	// anything.
+	RecentNote string
 	// PausingOff is the line status leads with while pausing is off for
 	// some or all of the workloads, or empty.
 	PausingOff string
@@ -216,10 +219,12 @@ func buildStatusPage(result statusResult, since time.Duration, now time.Time) st
 	}
 
 	switch {
-	case result.EventsHidden:
-		page.NoRecent = "Recent pauses and wakes aren't shown: your access doesn't allow reading events."
+	case len(result.Recent) == 0 && result.EventsHidden:
+		page.NoRecent = "No pauses or wakes recorded in this period. " + recentWithoutEvents
 	case len(result.Recent) == 0:
 		page.NoRecent = "No pauses or wakes in this period."
+	case result.EventsHidden:
+		page.RecentNote = recentWithoutEvents
 	}
 	for _, h := range result.Recent {
 		page.Recent = append(page.Recent, recentRow{At: h.At.UTC().Format("Jan 2, 15:04 MST"), Ago: ago(h.At, now),
