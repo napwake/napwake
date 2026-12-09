@@ -32,7 +32,7 @@ The operator moves a workload on from its activity, its forecast, and pauses ask
 
 | Transition | When |
 |------------|------|
-| Running → Idle | No activity for `idleAfter`. Or, with [`pauseEarly`](/concepts/forecasting/#pausing-early), for 20 minutes before hours a confident forecast expects quiet. And nothing may [hold it up](/concepts/idle-detection/#the-decision). That includes the hour after a GitOps tool undid its last pause, and the doubling wait after [pauses undone at once](/guides/managed-workload/#a-pause-undone-at-once) |
+| Running → Idle | No activity for `idleAfter`. Or, with [`pauseEarly`](/concepts/forecasting/#pausing-early), for 20 minutes before hours a confident forecast expects quiet. And nothing may [hold it up](/concepts/idle-detection/#the-decision). That includes the hour after a GitOps tool undid a pause, and the doubling wait after [pauses undone at once](/guides/managed-workload/#a-pause-undone-at-once) |
 | Idle → Pausing | At once, unless it's in dry-run |
 | Idle → Running | Activity resumes while dry-run holds the pause off. Or it's scaled to zero outside Napwake |
 | Paused → Resuming | A request to its Service, or with [`wake.mode: Ask`](/concepts/wake-on-request/#asking-before-waking) a person's click on **Wake it**. A new `napwake.dev/wake-requested` value. A change to an activity annotation since the pause. A [Prometheus activity query](/guides/prometheus-signals/#while-the-workload-is-paused) showing activity. `autoResume` ahead of forecast demand. Dry-run turned on |

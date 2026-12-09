@@ -113,8 +113,8 @@ After an hour far quieter than forecast, as on a holiday, the forecast doubts wh
 | At zero replicas, not by Napwake | Not checked. It's already off, and [left that way](/guides/pause/#workloads-already-at-zero) |
 | No `idlePolicy` | None of this runs. It pauses only when someone asks |
 | A [pause request](/guides/pause/#pause-now) (`kubectl napwake pause`) | The clock runs out at once |
-| In the wait after a GitOps tool, or anything else at once, undid its last pause | It stays `Running`, checked every minute, and its clock runs on. So it pauses as the wait ends only if it's been idle for `idleAfter`. Steps 4 and 5 are checked then too. The wait is an hour after a [GitOps tool](/guides/gitops/#what-napwake-does). After a [pause undone at once](/guides/managed-workload/#a-pause-undone-at-once), it's an hour, doubling with each in a row, to 24 |
-| Skipped for a request | Steps 1 and 3, and the wait after a GitOps tool, or anything else at once, undid its last pause |
+| In the wait after a GitOps tool, or anything else at once, undid a pause | It stays `Running`, checked every minute, and its clock runs on. So as the wait ends, it pauses only if it's been idle for `idleAfter`, and steps 4 and 5 are checked then too. After a [GitOps tool](/guides/gitops/#what-napwake-does), the wait is an hour. After a [pause undone at once](/guides/managed-workload/#a-pause-undone-at-once), it's an hour, doubling with each in a row, to 24. Either runs from the latest scale-up that wasn't Napwake's |
+| Skipped for a request | Steps 1 and 3, and the wait after a GitOps tool, or anything else at once, undid a pause |
 | Still holding a request up | Steps 2 and 5. Step 4 too, unless the request has `napwake.dev/pause-overrides-forecast: "true"`, as `kubectl napwake pause --yes` sets |
 | A request held back | It's answered with the reason |
 | `dryRun: true` | `Idle`, with the `IdleDetected` or `PausedEarly` event prefixed `[dry-run]`, but nothing changes. Activity sets it back to `Running` ([Dry run](/guides/dry-run/)) |
