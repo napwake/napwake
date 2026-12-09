@@ -151,7 +151,7 @@ Fix the value. [Settings annotations](/reference/labels-annotations/#settings-an
     | No `idlePolicy` | Nothing pauses it but [`kubectl napwake pause`](/guides/pause/#pause-now) |
     | `PrometheusAvailable=False` | A query fails, or no `--prometheus-url` |
     | `Protected=True` | `ProtectedNamespace`, `NapwakeComponent` (Napwake's own), or `PVCsDeletedOnScaleDown`, for a StatefulSet whose `persistentVolumeClaimRetentionPolicy.whenScaled: Delete` would lose its PVCs. Set `whenScaled: Retain` |
-    | `GitOpsConflict=True` | A GitOps tool undid the last pause. Napwake retries after an hour |
+    | `GitOpsConflict=True` | A GitOps tool undid a pause. Napwake retries an hour after the latest scale-up that wasn't its own |
     | `PauseUndone=True` | Something else set the replicas back at once, such as an operator that owns it. Napwake retries after an hour, doubling with each pause undone, to at most 24 ([A pause undone at once](/guides/managed-workload/#a-pause-undone-at-once)) |
 
 6. Check whether its dependents hold it awake:

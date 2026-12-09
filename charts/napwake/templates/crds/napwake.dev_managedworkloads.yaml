@@ -1497,6 +1497,45 @@ spec:
                 - weeklyConfidence
                 - weeklyPhase
                 type: object
+              recent:
+                description: |-
+                  Recent is the workload's pauses and wakes over the last 24 hours,
+                  oldest first, at most 50, which kubectl napwake status lists: the
+                  API server keeps the events that announce them for an hour, unless
+                  it's set to keep more. Each is written in the status update that
+                  makes it, before its event is sent, so from the oldest on, it holds
+                  every one.
+                items:
+                  description: |-
+                    PauseOrWake is a pause or wake of the workload, as the event Napwake
+                    sends for it says: Paused, once its pods have stopped; what woke it, as
+                    the wake begins, such as WokenByRequest, ScaledUp for a scale-up from
+                    outside Napwake, or PauseCancelled for a pause turned back; or Resumed,
+                    once it runs, for a wake whose cause isn't recorded, such as a hand-back.
+                  properties:
+                    at:
+                      description: |-
+                        At is when it happened, to the microsecond, as an event's time is,
+                        so it's put in order among the events kubectl napwake status reads:
+                        the doorman's for the request that woke it comes within a second.
+                      format: date-time
+                      type: string
+                    message:
+                      description: Message is its event's message, without the workload's
+                        name.
+                      type: string
+                    reason:
+                      description: |-
+                        Reason is its event's reason, which says what happened and what
+                        caused it.
+                      type: string
+                  required:
+                  - at
+                  - message
+                  - reason
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               turnedAway:
                 description: |-
                   TurnedAway counts the requests the doorman turned away during the

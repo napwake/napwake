@@ -77,6 +77,11 @@ const savedShareExpected = 0.5
 // one screen; -o json has them all.
 const recentLimit = 10
 
+// recentWithoutEvents says what the recent pauses and wakes leave out when
+// the user can't read events, and they come from the records alone.
+const recentWithoutEvents = "Your access doesn't allow reading events, so requests the doorman couldn't " +
+	"serve, and pauses and wakes from before Napwake 0.2.3, aren't listed."
+
 type statusOptions struct {
 	namespaces namespaceFlags
 	output     string
@@ -99,9 +104,10 @@ doing, its last activity, when it pauses next or what holds it awake, what
 pausing it has freed this month, and how much of that has come off the bill.
 Freed capacity becomes savings only as a node autoscaler removes nodes, so
 status names the one it found. Above the table it lists what needs
-attention, and below it recent pauses and wakes, with what caused each, as
-far back as the cluster keeps events: an hour, unless its API server is set
-to keep more.
+attention, and below it the pauses and wakes of the last day, with what
+caused each, from the record each ManagedWorkload keeps, up to 50. An
+operator before 0.2.3 keeps none, so for its workloads they come from the
+cluster's events, which last an hour unless its API server keeps more.
 
 With --html, it also writes all of it as a web page, to share with a team or
 a manager, and opens it in the browser when run in a terminal.
@@ -209,7 +215,8 @@ type statusResult struct {
 	// Note says when fewer namespaces were read than were asked for.
 	Note string `json:"note,omitempty"`
 	// EventsHidden is set when the user can't read events, so Recent is
-	// empty for that reason and not because nothing happened.
+	// only what the ManagedWorkloads' records hold, as recentWithoutEvents
+	// says.
 	EventsHidden bool `json:"eventsHidden,omitempty"`
 }
 
@@ -251,9 +258,9 @@ type statusWorkload struct {
 	// last pause, for a workload whose doorman asks before waking it.
 	TurnedAway *v1alpha1.TurnedAway `json:"turnedAway,omitempty"`
 	// WokenBy is what woke it, as wakeCauses names it, from the latest wake
-	// the cluster's events hold, unless a pause has come since. Empty for
-	// one paused, and for one whose wake's cause wasn't recorded or whose
-	// events have expired.
+	// its record or the cluster's events hold, unless a pause has come since.
+	// Empty for one paused, and for one whose wake's cause wasn't recorded or
+	// has gone from both.
 	WokenBy string `json:"wokenBy,omitempty"`
 	// shortTimeouts say how long ingress-nginx waits for an answer through
 	// each Ingress in front of it that waits less than its wake.maxWait,
@@ -517,7 +524,7 @@ func clusterStatus(ctx context.Context, c client.Client, home string, opts statu
 	slices.Sort(result.ForecastTimeZones)
 	sumFreedAndSaved(&result)
 	result.MonthAtPace = sumMonthAtPace(result.Workloads)
-	recent, woke := recentHappenings(events, targets, now.Add(-opts.since))
+	recent, woke := recentHappenings(whatWasSaid(events, workloads), targets, now.Add(-opts.since))
 	result.Recent = append(result.Recent, recent...)
 	for i := range result.Workloads {
 		row := &result.Workloads[i]
@@ -1101,17 +1108,27 @@ func later(a, b time.Time) time.Time {
 	return b
 }
 
-// reviewGitOpsConflict checks a GitOpsConflict against what's true now:
-// once the tool is told to leave the replicas, it's no longer a problem,
-// though the operator only clears it when a pause holds, which a workload
-// in dry-run never makes. Once Napwake's wait to pause again is over,
-// the condition's "pauses it again from" is past, so it's told as past.
+// reviewGitOpsConflict checks a GitOpsConflict against what's true now.
+// The condition is the record: while it's True, the conflict is listed,
+// whoever sets the replicas now, and the fields only add detail. Once the
+// tool that sets them from Git is told to leave them, it's no longer a
+// problem, though the operator only clears it when a pause holds, which a
+// workload in dry-run never makes. Once Napwake's wait to pause again is
+// over, the condition's "pauses it again from" is past, so it's told as
+// past.
+//
+// Napwake's next pause, or kubectl scale, takes the replicas from the tool
+// through the scale subresource, which records no writer, or one that
+// isn't a tool's, and kubectl apply records its own. Then nothing in the
+// fields names the tool, or says whether it's told to leave them, until it
+// sets them again or a pause holds, so the conflict is listed as the
+// condition says it, which names the tool.
 //
 // A scale-up since the tool's, by anything else, such as kubectl scale,
 // leaves lastScaledUp naming no tool, and Napwake waits from it instead.
-// Then the conflict names the tool that sets the replicas from Git now,
-// without the time of its undo, which isn't recorded any more, and is told
-// as past at once, since the condition's wait was timed from that undo.
+// Once the tool sets the replicas from Git again, the conflict names it,
+// without the time of its undo, which isn't recorded any more, and says at
+// once what the check found. NEXT says when Napwake pauses again.
 func reviewGitOpsConflict(ctx context.Context, c client.Client, checker *gitops.Checker,
 	w *v1alpha1.ManagedWorkload, problems []problem, now time.Time) []problem {
 	i := slices.IndexFunc(problems, func(p problem) bool { return p.Type == "GitOpsConflict" })
@@ -1124,6 +1141,9 @@ func reviewGitOpsConflict(ctx context.Context, c client.Client, checker *gitops.
 		return problems
 	}
 	r := checker.Replicas(ctx, target)
+	if !r.Writer.FromGit() {
+		return problems
+	}
 	if r.Undo == gitops.Leaves {
 		return slices.Delete(problems, i, i+1)
 	}
@@ -1172,12 +1192,64 @@ func problemsOf(w *v1alpha1.ManagedWorkload, now time.Time) []problem {
 	return out
 }
 
+// said is a pause or wake of a ManagedWorkload, or the doorman's word on a
+// request to one, as one of its events says it, or, when recorded, an entry
+// of its status.recent, which the operator writes as it does the event.
+type said struct {
+	at              time.Time
+	key             client.ObjectKey
+	uid             types.UID
+	reason, message string
+	recorded        bool
+}
+
+// whatWasSaid is what the ManagedWorkloads' status.recent and their events
+// say of their pauses and wakes, oldest first. The API server keeps events
+// an hour, unless it's set to keep more, where a record keeps a day, and
+// from its oldest entry on holds every pause and wake the operator made: so
+// from then on, the operator's events for them are left out, and none is
+// said twice. Events before it are kept, as from an operator before 0.2.3,
+// which keeps no record, and so are the doorman's, which name the Service a
+// request came on, or say it couldn't be served.
+func whatWasSaid(events []corev1.Event, workloads []v1alpha1.ManagedWorkload) []said {
+	from := map[types.UID]time.Time{}
+	var out []said
+	for i := range workloads {
+		w := &workloads[i]
+		for _, p := range w.Status.Recent {
+			if start, ok := from[w.UID]; !ok || p.At.Time.Before(start) {
+				from[w.UID] = p.At.Time
+			}
+			out = append(out, said{at: p.At.Time, key: client.ObjectKeyFromObject(w), uid: w.UID, reason: p.Reason,
+				message: p.Message, recorded: true})
+		}
+	}
+	for i := range events {
+		ev := &events[i]
+		at := eventTime(ev)
+		if start, ok := from[ev.InvolvedObject.UID]; ok && !at.Before(start) && recordedFrom(ev.Reason, ev.Message) {
+			continue
+		}
+		out = append(out, said{at: at, key: client.ObjectKey{Namespace: ev.InvolvedObject.Namespace,
+			Name: ev.InvolvedObject.Name}, uid: ev.InvolvedObject.UID, reason: ev.Reason, message: ev.Message})
+	}
+	slices.SortStableFunc(out, func(a, b said) int { return a.at.Compare(b.at) })
+	return out
+}
+
+// recordedFrom reports whether an event is one of the operator's for a
+// pause or wake, which status.recent records from 0.2.3: all those listed
+// but the doorman's.
+func recordedFrom(reason, message string) bool {
+	return happenings[reason] && reason != "RequestNotServed" && !doormansStamp(reason, message)
+}
+
 // recentHappenings lists the pauses and wakes since a time, newest first,
-// from events sorted oldest first, and what woke each ManagedWorkload that
-// a pause hasn't come to since, over all of them, by its UID. Dry-run
-// events are left out: nothing paused or woke. The operator starts its
-// messages with the target's name, which is dropped, since status shows
-// the workload beside it.
+// from what was said of them, oldest first, and what woke each
+// ManagedWorkload that a pause hasn't come to since, over all of them, by
+// its UID. Dry-run events are left out: nothing paused or woke. The operator
+// starts its events' messages with the target's name, which is dropped, since
+// status shows the workload beside it.
 //
 // Events outlive their ManagedWorkload, so one deleted and made again under
 // the same name, as a preview environment's can be on every push and every
@@ -1185,59 +1257,62 @@ func problemsOf(w *v1alpha1.ManagedWorkload, now time.Time) []problem {
 // Napwake's events name the ManagedWorkload's UID, which tells them apart:
 // only those of the ManagedWorkloads there now, targets by their UID, are
 // listed.
-func recentHappenings(events []corev1.Event, targets map[types.UID]string, since time.Time) (
+func recentHappenings(all []said, targets map[types.UID]string, since time.Time) (
 	[]happening, map[types.UID]string) {
 	caused := map[types.UID]bool{}
 	woke := map[types.UID]string{}
 	stamps := map[types.UID]stampEvent{}
 	var out []happening
-	for i := range events {
-		ev := &events[i]
-		key := client.ObjectKey{Namespace: ev.InvolvedObject.Namespace, Name: ev.InvolvedObject.Name}
-		uid := ev.InvolvedObject.UID
+	for _, ev := range all {
+		uid := ev.uid
 		target, current := targets[uid]
-		if !current || strings.HasPrefix(ev.Message, "[dry-run]") {
+		if !current || strings.HasPrefix(ev.message, "[dry-run]") {
 			continue
 		}
-		if doormansStamp(ev.Reason, ev.Message) {
-			stamps[uid] = stampEvent{at: eventTime(ev), message: ev.Message}
+		if doormansStamp(ev.reason, ev.message) {
+			stamps[uid] = stampEvent{at: ev.at, message: ev.message}
 			continue
 		}
-		if !happenings[ev.Reason] {
+		if !happenings[ev.reason] {
 			continue
 		}
-		message := strings.TrimPrefix(ev.Message, target+": ")
-		kind, cause := happeningWake, wakeCauses[ev.Reason]
+		message := ev.message
+		if !ev.recorded {
+			message = strings.TrimPrefix(message, target+": ")
+		}
+		kind, cause := happeningWake, wakeCauses[ev.reason]
 		if stamped, ok := requestWakeMessages[message]; ok {
 			cause = stamped
 		}
 		// The operator's event is the record of what woke it; the
 		// doorman's for the same wake, just before, names the Service.
 		if s, ok := stamps[uid]; ok && (cause == wokenByRequest || cause == wokenByClick) {
-			if gap := eventTime(ev).Sub(s.at); gap >= 0 && gap <= doormanPairWindow {
+			if gap := ev.at.Sub(s.at); gap >= 0 && gap <= doormanPairWindow {
 				message = s.message
 				delete(stamps, uid)
 			}
 		}
 		switch {
-		case ev.Reason == "Paused":
+		case ev.reason == "Paused":
 			kind, caused[uid], woke[uid] = happeningPause, false, ""
-		case ev.Reason == "RequestNotServed":
+		case ev.reason == "RequestNotServed":
 			kind = happeningNotServed
-		case ev.Reason == "Resumed" && caused[uid]:
+		case ev.reason == "Resumed" && caused[uid]:
 			caused[uid] = false
 			continue
-		case ev.Reason == "Resumed":
+		case ev.reason == "Resumed":
 			woke[uid] = ""
 		default:
-			caused[uid], woke[uid] = true, cause
+			// The operator records a Resumed only for a wake with no cause,
+			// so one recorded with its cause has none after it to leave out.
+			caused[uid], woke[uid] = !ev.recorded, cause
 		}
-		at := eventTime(ev).UTC()
+		at := ev.at.UTC()
 		if at.Before(since) {
 			continue
 		}
-		out = append(out, happening{At: at, Namespace: key.Namespace, Workload: target, ManagedWorkload: key.Name,
-			Kind: kind, Reason: ev.Reason, WokenBy: cause, Message: message})
+		out = append(out, happening{At: at, Namespace: ev.key.Namespace, Workload: target,
+			ManagedWorkload: ev.key.Name, Kind: kind, Reason: ev.reason, WokenBy: cause, Message: message})
 	}
 	slices.SortStableFunc(out, func(a, b happening) int { return b.At.Compare(a.At) })
 	return out, woke
@@ -1437,8 +1512,8 @@ func writeStatusTable(w io.Writer, result statusResult, now time.Time, pl palett
 
 	p.line("")
 	switch {
-	case result.EventsHidden:
-		p.line("Recent pauses and wakes aren't shown: your access doesn't allow reading events.")
+	case len(result.Recent) == 0 && result.EventsHidden:
+		p.line("No pauses or wakes recorded in this period. %s", recentWithoutEvents)
 	case len(result.Recent) == 0:
 		p.line("No pauses or wakes in this period.")
 	default:
@@ -1452,6 +1527,9 @@ func writeStatusTable(w io.Writer, result statusResult, now time.Time, pl palett
 			_, _ = fmt.Fprintf(tw, "  %s\t%s/%s\t%s\n", ago(h.At, now), h.Namespace, h.Workload, oneLine(h.Message))
 		}
 		_ = tw.Flush() // writes through p, which keeps the first error
+		if result.EventsHidden {
+			p.line("  %s", recentWithoutEvents)
+		}
 	}
 	return p.err
 }

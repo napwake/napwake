@@ -656,6 +656,97 @@ func TestStatus_GitOpsConflictAfterAScaleUpNotFromGit(t *testing.T) {
 	}
 }
 
+// replicasTakenFromArgoCDBy has the target's managed fields as the API
+// server records them once Argo CD set its replicas from Git, and scaler
+// then set them through the scale subresource: as scaler's, from a count
+// above zero to another, as kubectl scale on a running workload, or no
+// one's, with scaler empty, to or from zero, as Napwake's pause and a
+// wake by kubectl scale. TestGitOpsConflict_StandsOnceTheReplicasAreTakenFromTheTool,
+// in internal/controller, pins both on an API server.
+func replicasTakenFromArgoCDBy(scaler string) interceptor.Funcs {
+	fields := []metav1.ManagedFieldsEntry{{Manager: "argocd-controller",
+		Operation: metav1.ManagedFieldsOperationUpdate, FieldsType: "FieldsV1",
+		FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:selector":{},"f:template":{}}}`)}}
+	if scaler != "" {
+		fields = append(fields, metav1.ManagedFieldsEntry{Manager: scaler,
+			Operation: metav1.ManagedFieldsOperationUpdate, Subresource: "scale", FieldsType: "FieldsV1",
+			FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:replicas":{}}}`)})
+	}
+	return interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey,
+		obj client.Object, opts ...client.GetOption) error {
+		if err := c.Get(ctx, key, obj, opts...); err != nil {
+			return err
+		}
+		if d, ok := obj.(*appsv1.Deployment); ok {
+			d.ManagedFields = fields
+		}
+		return nil
+	}}
+}
+
+// P97: Argo CD undid a pause, so GitOpsConflict stands until a pause
+// holds. Napwake's next pause, or kubectl scale, then took the replicas
+// from Argo CD through the scale subresource, or a person set them with
+// kubectl apply. The fields then name no GitOps tool, which status read as
+// Argo CD leaving the replicas, and it stopped listing the conflict while
+// the condition stood, until Argo CD set them again. The condition is the
+// record, so it's listed as the condition says it, naming the tool, while
+// nothing in the fields names one.
+func TestStatus_GitOpsConflictStandsWhoeverSetsTheReplicas(t *testing.T) {
+	const argoFix = "To stop it, have Argo CD ignore replicas, as for an HPA: " +
+		"https://docs.napwake.dev/guides/gitops/#argo-cd"
+	unfixed := []client.Object{argoApplication(map[string]any{}), argoFixed()[1]}
+	tests := []struct {
+		name     string
+		phase    v1alpha1.WorkloadPhase
+		undone   time.Duration
+		scaledUp time.Duration
+		funcs    interceptor.Funcs
+		message  string
+	}{
+		{name: "Napwake's next pause", phase: v1alpha1.PhasePaused, undone: 90 * time.Minute,
+			funcs: replicasTakenFromArgoCDBy(""),
+			message: "Argo CD set the replicas from Git, undoing the pause; Napwake pauses it again from 11:30 UTC. " +
+				argoFix},
+		{name: "kubectl scale, while Napwake waits", phase: v1alpha1.PhaseRunning, undone: 10 * time.Minute,
+			funcs: replicasTakenFromArgoCDBy("kubectl"),
+			message: "Argo CD set the replicas from Git, undoing the pause; Napwake pauses it again from 12:50 UTC. " +
+				argoFix},
+		{name: "kubectl scale, once Napwake's wait is over", phase: v1alpha1.PhaseRunning, undone: 90 * time.Minute,
+			funcs: replicasTakenFromArgoCDBy("kubectl"),
+			message: "Argo CD set the replicas from Git, undoing the pause; Napwake pauses it again from 11:30 UTC. " +
+				argoFix},
+		{name: "a wake by kubectl scale since", phase: v1alpha1.PhaseRunning, undone: 3 * time.Hour,
+			scaledUp: 10 * time.Minute, funcs: replicasTakenFromArgoCDBy(""),
+			message: "Argo CD set the replicas from Git, undoing an earlier pause; Napwake pauses it again from " +
+				"12:50 UTC. " + argoFix},
+		{name: "kubectl apply", phase: v1alpha1.PhaseRunning, undone: 10 * time.Minute,
+			funcs: replicasSetBy("kubectl-client-side-apply"),
+			message: "Argo CD set the replicas from Git, undoing the pause; Napwake pauses it again from 12:50 UTC. " +
+				argoFix},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := statusWorkloadObj("preview-42", "api", v1alpha1.TargetKindDeployment, tt.phase, 10*time.Minute)
+			undoneBy(w, "Argo CD", tt.undone)
+			w.Status.Conditions[0].Message = tt.message
+			if tt.scaledUp > 0 {
+				w.Status.LastScaledUp = &v1alpha1.ScaledUp{At: *before(tt.scaledUp), By: "unknown", Replicas: 1}
+			}
+			api := trackedByArgoCD(&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "preview-42"}})
+			c := newStatusClient(t, tt.funcs, append([]client.Object{w, api}, unfixed...)...)
+
+			result, err := clusterStatus(context.Background(), c, "preview-42", statusOpts())
+
+			require.NoError(t, err)
+			require.Len(t, result.Problems, 1, "listed while GitOpsConflict is True")
+			require.Equal(t, "GitOpsConflict", result.Problems[0].Type)
+			assert.Equal(t, tt.message, result.Problems[0].Message)
+			assert.True(t, strings.HasPrefix(result.Problems[0].Message, "Argo CD "), "names the tool")
+		})
+	}
+}
+
 // A pause the forecast brought forward, before idleAfter ran out, says so,
 // and until when the forecast expected quiet, so a workload paused 20
 // minutes after its last activity isn't a puzzle.
@@ -1521,17 +1612,9 @@ func TestStatus_Since(t *testing.T) {
 }
 
 func TestStatus_EventsForbidden(t *testing.T) {
-	funcs := interceptor.Funcs{List: func(ctx context.Context, c client.WithWatch, list client.ObjectList,
-		opts ...client.ListOption) error {
-		if _, ok := list.(*corev1.EventList); ok {
-			return apierrors.NewForbidden(schema.GroupResource{Resource: "events"}, "", nil)
-		}
-		return c.List(ctx, list, opts...)
-	}}
+	out := runStatus(t, newStatusClient(t, eventsForbidden(), statusCluster()...), statusOpts())
 
-	out := runStatus(t, newStatusClient(t, funcs, statusCluster()...), statusOpts())
-
-	assert.Contains(t, out, "Recent pauses and wakes aren't shown: your access doesn't allow reading events.")
+	assert.Contains(t, out, "No pauses or wakes recorded in this period. "+recentWithoutEvents)
 }
 
 // The workloads' month at this month's pace sums those the operator

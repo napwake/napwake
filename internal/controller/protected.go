@@ -151,6 +151,7 @@ func (r *Reconciler) reconcileProtected(ctx context.Context, workload *v1alpha1.
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	handedBack := r.handBack(workload, released, replicas, p.why)
 	switch {
 	case workload.Status.Phase != v1alpha1.PhaseRunning || released:
 		r.endWouldBePauseNow(workload)
@@ -165,8 +166,6 @@ func (r *Reconciler) reconcileProtected(ctx context.Context, workload *v1alpha1.
 	if !reported {
 		r.emitEvent(workload, false, "Warning", ReasonProtected, actionCheckNamespace, "%s", p.why)
 	}
-	if released {
-		r.announceHandBack(workload, replicas, p.why)
-	}
+	handedBack()
 	return ctrl.Result{RequeueAfter: protectedRecheckInterval}, nil
 }
