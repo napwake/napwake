@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.3] - Unreleased
+## [0.2.3] - 2026-12-14
 
 0.2.3 keeps a day of each workload's pauses and wakes, so `kubectl napwake status` shows them on any cluster. It also fixes what testing 0.2.2 found.
 
